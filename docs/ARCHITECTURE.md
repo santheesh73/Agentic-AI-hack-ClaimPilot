@@ -33,7 +33,7 @@
                       deadline engine  (lib/agent/deadlines.ts, pure, tested)
 ```
 
-*verdict WEAK is produced by `DECIDE` whenever check C4 (explicit exclusion elsewhere) is `yes`; STRONG when the cited clause doesn't exist, its conditions don't hold, or an overriding clause applies; otherwise ARGUABLE. This decision is made in plain TypeScript (`decideVerdict` in `lib/agent/machine.ts`), not by asking the model for a verdict directly — the model only answers the six underlying yes/no/unknown checks.
+*verdict WEAK is produced by `DECIDE` whenever check C4 (explicit exclusion elsewhere) is `yes`; STRONG when the cited clause doesn't exist, its conditions don't hold, or an overriding clause applies; otherwise ARGUABLE. This decision is made in plain TypeScript (`decideVerdict` in `lib/agent/verdict.ts`), not by asking the model for a verdict directly — the model only answers the six underlying yes/no/unknown checks.
 
 ## Why citations are verified in code, not trusted from the model
 
@@ -61,20 +61,22 @@ If verification fails, the agent redrafts (up to 2 times), then as a last resort
 | `exception_review` | Clause text with an exception marker + letter + answers → which exceptions are established (verifiable quote) + one yes/no question; runs only when code found a marker behind a WEAK verdict | strong |
 | `schedule_followup` | Route + sent date → follow-up rows | none |
 
-PDF parsing (`lib/ingest/pdf.ts`'s `parsePdf`/`isLikelyImageOnly`) is called directly from the document-upload API routes rather than through a separate agent tool, since it has no model involvement and no case-state dependency. Regulation text is a small, fixed set baked into `lib/agent/deadlines.ts` as pure, unit-tested functions rather than queried from the `regulations` table at runtime -- that table exists for reference/display and to make the source-of-truth auditable in the database, but `deadlines.ts` intentionally stays DB-free so its date arithmetic can be unit-tested without a database (see `tests/deadlines.test.ts`).
+PDF parsing (`lib/ingest/pdf.ts`'s `parsePdf`/`isLikelyImageOnly`) is called directly from the document-upload API routes rather than through a separate agent tool, since it has no model involvement and no case-state dependency. Regulation text is a small, fixed set baked into `lib/agent/deadlines.ts` as pure, unit-tested functions rather than queried from the `regulations` table at runtime -- that table exists for reference and auditing, while `deadlines.ts` stays DB-free so its date arithmetic can be unit-tested. `tests/regulations.test.ts` fails if the migrations and the code disagree.
 
 ## Model provider
 
-Model calls go through the single helper `lib/models.ts#generate()`, used by all 8 call sites in the codebase (`rg "generate(" lib/agent/tools app/api` — see `docs/AUDIT.md` §3 for the full list). No other file imports a provider SDK directly.
+Model calls go through the single helper `lib/models.ts#generate()`, used by every call site in the codebase (`rg "generate\(" lib/agent/tools app/api`). No other file imports a provider SDK directly.
 
 The provider is configurable: `LLM_PROVIDER=anthropic|google`, defaulting to `google`. Each provider has its own default model pair (`MODEL_FAST`/`MODEL_STRONG`, overridable):
 
 - `anthropic`: `claude-haiku-5-5` / `claude-sonnet-5-5`.
 - `google`: `gemini-3.5-flash-lite` for both (see the free-tier constraint below).
 
-`generate()` applies a 30s timeout, retries once on a schema-validation failure, and retries up to twice more with exponential backoff (500ms, 1000ms) on a 429 or 5xx HTTP status. Every attempt — success or failure — is logged to `agent_events` with `{provider, model, tokens_in, tokens_out, ms}`.
+`generate()` applies a 30s timeout, retries once on a schema-validation failure, and retries up to twice more with exponential backoff (500ms, 1000ms) on a 429 or 5xx HTTP status. Every attempt — success or failure — is logged to `agent_events` with `{provider, model, tokens_in, tokens_out, ms}` and a hash of the prompt, not its text. All attempts share a 50 s budget so that a step ends before the route's 60 s limit. If the failure is transient (429, 5xx, timeout, network), `runStep` throws `TransientStepError`, the case keeps its state and `/step` answers 503; the same step can then be run again.
 
 **Anthropic prompt caching** (`providerOptions.anthropic.cacheControl`) is applied only when `LLM_PROVIDER=anthropic` and the caller passes `CachedTextPart[]` with `cache: true` parts (used for the large policy-pages context in `assess_case` and `redteam_review`, reused across the assessment/drafting/red-team loop within one case). Under `google`, `CachedTextPart.cache` is a documented no-op — Gemini's context-caching API differs (explicit cache objects with their own lifecycle) and isn't wired up.
+
+`lib/agent/machine.ts` holds the locking, limits and dispatch; each state's work is a function in `lib/agent/states/`.
 
 **Free-tier constraint (Google).** A free (unbilled) Gemini API key's model availability and quota shift over time and by key/project — at various points during development, `gemini-2.5-pro`, `gemini-2.5-flash` and `gemini-3.1-pro-preview` were all 404 or zero-quota for the key in use, and `gemini-3.8-flash` returned transient "high demand" errors. `gemini-3.5-flash-lite` was the model that actually worked, with a hard cap of ~20 requests/day on the free tier observed during testing. One case run through the full pipeline (extract, assess, draft, verify, red-team, plus any redraft) costs 4-7 requests. For sustained use, enable billing on the key or switch to `LLM_PROVIDER=anthropic`.
 
@@ -90,7 +92,7 @@ Every route validates its input with Zod (`lib/validation.ts`) and returns a con
 
 ## Concurrency: the step lock
 
-`POST /api/cases/[id]/step` claims a 60-second lease (`cases.step_lock_until`) via an atomic `UPDATE ... WHERE step_lock_until IS NULL OR step_lock_until < now()` before running a state transition, and releases it in a `finally` block. A concurrent call while a lease is held returns 409 with the case's current state, so a double-click or two open tabs can never run the same transition twice. See `lib/agent/machine.ts`'s `claimStepLock`/`releaseStepLock`/`StepLockedError`.
+`POST /api/cases/[id]/step` claims a 90-second lease (`cases.step_lock_until`) via an atomic `UPDATE ... WHERE step_lock_until IS NULL OR step_lock_until < now()` before running a state transition, and releases it in a `finally` block. A concurrent call while a lease is held returns 409 with the case's current state, so a double-click or two open tabs can never run the same transition twice. See `lib/agent/machine.ts`'s `claimStepLock`/`releaseStepLock`/`StepLockedError`.
 
 ## Boot-time configuration
 
