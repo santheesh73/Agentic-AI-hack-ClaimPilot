@@ -1,11 +1,12 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { generateObject, type LanguageModel } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import type { z } from "zod";
 import { supabaseAdmin } from "./db";
 
-export const PROMPT_VERSION = "v1";
+const PROMPT_VERSION = "v1";
 
 export type LlmProvider = "anthropic" | "google";
 
@@ -15,7 +16,7 @@ export type LlmProvider = "anthropic" | "google";
  * Anthropic path is fully implemented and switches on with LLM_PROVIDER=anthropic
  * plus ANTHROPIC_API_KEY, but has not been live-tested here for lack of a key.
  */
-export const LLM_PROVIDER: LlmProvider = process.env.LLM_PROVIDER === "anthropic" ? "anthropic" : "google";
+const LLM_PROVIDER: LlmProvider = process.env.LLM_PROVIDER === "anthropic" ? "anthropic" : "google";
 
 const DEFAULT_MODELS: Record<LlmProvider, { fast: string; strong: string }> = {
   anthropic: { fast: "claude-haiku-5-5", strong: "claude-sonnet-5-5" },
@@ -36,6 +37,24 @@ function resolveModel(modelId: string): LanguageModel {
 }
 
 const TIMEOUT_MS = 30_000;
+/** All attempts of one call together must fit inside the routes' 60 s maxDuration, or the platform kills the function mid-step. */
+const TOTAL_BUDGET_MS = 50_000;
+const MIN_ATTEMPT_MS = 5_000;
+
+/**
+ * What agent_events keeps about a prompt. Prompts contain the whole letter and policy (names, diagnoses), so only a
+ * fingerprint and size are stored (audit F-021). LOG_FULL_PROMPTS=1 keeps the text, for local debugging only: it is ignored in production.
+ */
+export function promptRecord(system: string, prompt: string): Record<string, unknown> {
+  const record = {
+    prompt_version: PROMPT_VERSION,
+    prompt_sha256: createHash("sha256").update(system).update("\0").update(prompt).digest("hex"),
+    system_chars: system.length,
+    prompt_chars: prompt.length,
+  };
+  const full = process.env.LOG_FULL_PROMPTS === "1" && process.env.NODE_ENV !== "production";
+  return full ? { ...record, system, prompt } : record;
+}
 
 /** A chunk of prompt text. `cache` requests Anthropic ephemeral prompt
  * caching when LLM_PROVIDER=anthropic; it is a no-op under Google, whose
@@ -85,9 +104,12 @@ export async function generate<T extends z.ZodTypeAny>(
   const MAX_ATTEMPTS = 3; // 1 initial + up to 2 retries on 429/5xx; schema failures get exactly 1 retry total
   let schemaRetryUsed = false;
   let lastError: unknown;
+  const callStart = Date.now();
+  const remaining = () => TOTAL_BUDGET_MS - (Date.now() - callStart);
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const start = Date.now();
+    const timeout = Math.min(TIMEOUT_MS, remaining());
     try {
       const result = messages
         ? await generateObject({
@@ -96,7 +118,7 @@ export async function generate<T extends z.ZodTypeAny>(
             system,
             messages,
             temperature,
-            abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+            abortSignal: AbortSignal.timeout(timeout),
             maxRetries: 0, // retries are ours (below); the SDK's own would multiply them (6 calls per 429)
           })
         : await generateObject({
@@ -105,7 +127,7 @@ export async function generate<T extends z.ZodTypeAny>(
             system,
             prompt: promptText,
             temperature,
-            abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+            abortSignal: AbortSignal.timeout(timeout),
             maxRetries: 0, // retries are ours (below); the SDK's own would multiply them (6 calls per 429)
           });
 
@@ -116,7 +138,7 @@ export async function generate<T extends z.ZodTypeAny>(
         provider: LLM_PROVIDER,
         model,
         summary: undefined,
-        input: { prompt_version: PROMPT_VERSION, system, prompt: typeof prompt === "string" ? prompt : "[parts]" },
+        input: promptRecord(system, promptText),
         output: result.object,
         tokens_in: result.usage?.inputTokens,
         tokens_out: result.usage?.outputTokens,
@@ -137,12 +159,13 @@ export async function generate<T extends z.ZodTypeAny>(
         tool,
         provider: LLM_PROVIDER,
         model,
-        summary: `Model call failed (attempt ${attempt + 1}/${MAX_ATTEMPTS}, status=${status ?? "n/a"}): ${(err as Error).message}`,
-        input: { prompt_version: PROMPT_VERSION, system },
-        output: null,
+        summary: `Model call failed (attempt ${attempt + 1}/${MAX_ATTEMPTS}, status=${status ?? "n/a"}).`,
+        input: promptRecord(system, promptText),
+        output: { error: (err as Error).message },
         ms: Date.now() - start,
       });
 
+      if (remaining() < MIN_ATTEMPT_MS) break;
       if (isSchemaFailure) {
         schemaRetryUsed = true;
         continue;
@@ -183,7 +206,7 @@ export async function logEvent(args: {
   ms?: number | null;
 }) {
   const db = supabaseAdmin();
-  await db.from("agent_events").insert({
+  const { error } = await db.from("agent_events").insert({
     case_id: args.caseId,
     step: args.step,
     tool: args.tool ?? null,
@@ -196,4 +219,6 @@ export async function logEvent(args: {
     tokens_out: args.tokens_out ?? null,
     ms: args.ms ?? null,
   });
+  // The trace is not worth failing a step over, but a silent gap also breaks the token budget, so say so.
+  if (error) console.error(`[agent] could not record event ${args.step}/${args.tool ?? "-"} for case ${args.caseId}: ${error.message}`);
 }

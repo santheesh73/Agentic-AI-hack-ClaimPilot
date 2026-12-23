@@ -29,7 +29,8 @@ export const Queries = z.object({
 });
 export type Queries = z.infer<typeof Queries>;
 
-export const CheckId = z.enum([
+/** C1-C4 decide the verdict and C5 decides whether to ask the user. C6 is informational: shown in the rubric, never decisive. */
+const CheckId = z.enum([
   "C1_CLAUSE_EXISTS",
   "C2_CONDITIONS_HOLD",
   "C3_OVERRIDING_CLAUSE",
@@ -37,7 +38,6 @@ export const CheckId = z.enum([
   "C5_FACTS_KNOWN",
   "C6_DOCS_PRESENT",
 ]);
-export type CheckId = z.infer<typeof CheckId>;
 
 export const Check = z.object({
   id: CheckId,
@@ -48,7 +48,11 @@ export const Check = z.object({
 export type Check = z.infer<typeof Check>;
 
 export const Assessment = z.object({
-  checks: z.array(Check).length(6),
+  // Exactly one answer per check: a duplicated id would leave another check silently missing from the verdict.
+  checks: z
+    .array(Check)
+    .length(6)
+    .refine((checks) => new Set(checks.map((c) => c.id)).size === checks.length, { message: "each check id must appear exactly once" }),
   ledger: z.array(
     z.object({
       temp_id: z.string(),

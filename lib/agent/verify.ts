@@ -1,5 +1,5 @@
-import { distance as levenshtein } from "fastest-levenshtein";
 import { normalize } from "../ingest/normalize";
+import { closestWindow } from "./fuzzy";
 
 export { normalize };
 
@@ -43,32 +43,9 @@ export function matchQuote(quote: string, pageNorm: string): MatchResult {
 
   if (pageNorm.includes(qNorm)) return { ok: true, score: 1 };
 
-  const qWords = qNorm.split(" ");
-  if (qWords.length < SHORT_QUOTE_WORDS) return { ok: false, score: 0 };
+  if (qNorm.split(" ").length < SHORT_QUOTE_WORDS) return { ok: false, score: 0 };
 
-  const pageWords = pageNorm.split(" ");
-  const qLen = qWords.length;
-  const minLen = Math.max(1, Math.floor(qLen * 0.85));
-  const maxLen = Math.ceil(qLen * 1.15);
-
-  let best = 0;
-  let bestWindow = "";
-  for (let winLen = minLen; winLen <= maxLen; winLen++) {
-    for (let start = 0; start + winLen <= pageWords.length; start++) {
-      const winStr = pageWords.slice(start, start + winLen).join(" ");
-      const maxStrLen = Math.max(qNorm.length, winStr.length);
-      if (maxStrLen === 0) continue;
-      const dist = levenshtein(qNorm, winStr);
-      const score = 1 - dist / maxStrLen;
-      if (score > best) {
-        best = score;
-        bestWindow = winStr;
-      }
-      if (best >= 1) break;
-    }
-    if (best >= 1) break;
-  }
-
+  const { score: best, window: bestWindow } = closestWindow(qNorm, pageNorm, OK_THRESHOLD);
   const sameMeaning = meaningSignature(qNorm) === meaningSignature(bestWindow);
   return { ok: best >= OK_THRESHOLD && sameMeaning, score: best };
 }
@@ -78,9 +55,9 @@ export type PageRow = { id: string; text_norm: string };
 
 // Citation markers, tolerant of the formats models actually produce:
 // [cite:E1], [cite: E1, E2], [CITE:e1], [cite:E1; E2], [cite:E1 E2],
-// [cite:E1-E3], (cite:E1). Exported so every consumer (verifier, UI
-// rendering, redraft cleanup) parses markers identically.
-export const CITE_RE = /[[(]\s*cite\s*:\s*([^\])]*?)\s*[\])]/gi;
+// [cite:E1-E3], (cite:E1). Every consumer (verifier, UI rendering, redraft
+// cleanup) goes through the helpers below, so they parse markers identically.
+const CITE_RE = /[[(]\s*cite\s*:\s*([^\])]*?)\s*[\])]/gi;
 
 /** Splits a marker's id list into normalized ids ("E1"), expanding ranges. Unrecognized tokens are kept verbatim so they fail verification. */
 function splitCiteIds(idList: string): string[] {
@@ -261,7 +238,7 @@ export function findUnverifiableSentences(bodyMd: string): UnverifiableSentence[
 }
 
 /** Drops the given sentences (exact match after trimming), preserving structure. */
-export function stripSentences(bodyMd: string, sentences: string[]): string {
+function stripSentences(bodyMd: string, sentences: string[]): string {
   if (!sentences.length) return bodyMd;
   const drop = new Set(sentences.map((s) => s.trim()));
   return filterSentences(bodyMd, (s) => !drop.has(s.trim()));

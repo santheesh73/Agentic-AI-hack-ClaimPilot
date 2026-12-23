@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/db";
 import { getOwnedCase } from "@/lib/ownership";
-import { parsePdf, isLikelyImageOnly } from "@/lib/ingest/pdf";
-import { normalize } from "@/lib/ingest/normalize";
+import { parsePdf, isLikelyImageOnly, PdfLimitError } from "@/lib/ingest/pdf";
+import { normalize, stripControlChars } from "@/lib/ingest/normalize";
 import {
   DocumentKind,
   PASTED_LETTER_MAX_CHARS,
   UPLOAD_MAX_BYTES,
-  UPLOAD_MAX_PAGES,
   ApiError,
   assertSameOrigin,
   errorResponse,
@@ -31,7 +30,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const caseRow = await getOwnedCase(id);
     if (!caseRow) return notFoundResponse();
     // Documents are inputs to INTAKE; once the case has moved on (or finished) they would be silently ignored or rewrite history.
-    if (!["INTAKE", "ERROR"].includes(caseRow.state)) {
+    // A case that failed at INTAKE (missing or unreadable document) has no facts yet: a new document reopens it.
+    const reopens = caseRow.state === "ERROR" && caseRow.facts == null;
+    if (caseRow.state !== "INTAKE" && !reopens) {
       throw new ApiError(409, "invalid_state", "Documents can only be added before the case has been processed.");
     }
     await enforceRequestLimits(req, caseRow.owner_id, "upload");
@@ -77,14 +78,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       try {
         pages = await parsePdf(buffer);
-      } catch {
+      } catch (err) {
+        if (err instanceof PdfLimitError) throw new ApiError(413, err.code, err.message);
         throw new ApiError(400, "unreadable_pdf", "Could not read this PDF. It may be corrupted or password-protected.");
       }
       if (pages.length === 0) {
         throw new ApiError(400, "empty_pdf", "This PDF has no pages.");
-      }
-      if (pages.length > UPLOAD_MAX_PAGES) {
-        throw new ApiError(413, "too_many_pages", `PDF must not exceed ${UPLOAD_MAX_PAGES} pages.`);
       }
       if (isLikelyImageOnly(pages)) {
         throw new ApiError(
@@ -102,7 +101,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       });
       if (uploadError) throw uploadError;
     } else {
-      pages = [{ page_no: 1, text: pastedText!, text_norm: normalize(pastedText!) }];
+      pages = [{ page_no: 1, text: stripControlChars(pastedText!), text_norm: normalize(pastedText!) }];
       filename = "pasted-text.txt";
     }
 
@@ -127,7 +126,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       text_norm: p.text_norm,
     }));
     const { error: pagesError } = await db.from("pages").insert(pageRows);
-    if (pagesError) throw pagesError;
+    if (pagesError) {
+      // Don't leave a document without pages behind: INTAKE would reject the whole case because of it.
+      await db.from("documents").delete().eq("id", doc.id);
+      if (storagePath) await db.storage.from(DOCUMENTS_BUCKET).remove([storagePath]);
+      throw pagesError;
+    }
+
+    if (reopens) {
+      const { error: reopenError } = await db
+        .from("cases")
+        .update({ state: "INTAKE", error: null, updated_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("state", "ERROR");
+      if (reopenError) throw reopenError;
+    }
 
     return NextResponse.json({ document_id: doc.id, page_count: pages.length });
   } catch (err) {
