@@ -1,4 +1,4 @@
--- Checks the live database against what supabase/migrations/0001-0004 create.
+-- Checks the live database against what supabase/migrations/0001-0005 create.
 -- Read-only. Run it in the Supabase SQL editor (or any psql session).
 -- Returns one row per problem; an EMPTY result means the live schema matches.
 -- If you add a migration, add what it creates to the lists below.
@@ -36,13 +36,15 @@ with expected_columns(table_name, column_name, data_type) as (values
   ('followups','action','text'), ('followups','status','text'), ('followups','output_md','text'),
   ('followups','created_at','timestamp with time zone'),
   ('regulations','id','text'), ('regulations','step','text'), ('regulations','condition','text'),
-  ('regulations','clock_days','integer'), ('regulations','source_url','text'), ('regulations','as_of','date'),
+  ('regulations','clock_days','integer'), ('regulations','clock_months','integer'), ('regulations','source_url','text'), ('regulations','as_of','date'),
   ('rate_limits','owner_id','text'), ('rate_limits','bucket','text'),     -- 0004
   ('rate_limits','window_start','timestamp with time zone'), ('rate_limits','count','integer')
 ),
 expected_tables as (select distinct table_name from expected_columns),
-expected_functions(fn) as (values ('search_pages'), ('bump_rate_limit')),
-expected_indexes(idx) as (values ('pages_tsv_idx'), ('pages_case_idx'), ('agent_events_case_idx')),
+expected_functions(fn) as (values ('search_pages'), ('bump_rate_limit'), ('purge_old_event_payloads')),
+expected_indexes(idx) as (values ('pages_tsv_idx'), ('pages_case_idx'), ('agent_events_case_idx'),
+  ('cases_owner_idx'), ('documents_case_idx'), ('drafts_case_idx'), ('followups_case_idx')),    -- 0005
+expected_checks(con) as (values ('cases_state_check'), ('cases_verdict_check'), ('evidence_source_check'), ('followups_status_check')),
 live_columns as (
   select table_name::text, column_name::text, data_type::text
   from information_schema.columns where table_schema = 'public'
@@ -76,6 +78,13 @@ union all
 select 'missing index', i.idx, 'present', null
 from expected_indexes i
 where not exists (select 1 from pg_indexes x where x.schemaname = 'public' and x.indexname = i.idx)
+union all
+select 'missing constraint', k.con, 'present', null
+from expected_checks k
+where not exists (select 1 from pg_constraint x where x.conname = k.con)
+union all
+select 'bucket missing or public', 'storage.documents', 'private', null
+where not exists (select 1 from storage.buckets b where b.id = 'documents' and not b.public)
 union all
 select 'regulations row count', 'regulations', '5', count(*)::text
 from regulations having count(*) <> 5
