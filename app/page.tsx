@@ -91,7 +91,7 @@ export default function Home() {
             <span>✓ Citations verified in code</span>
             <span>✓ Real escalation deadlines</span>
           </div>
-          <div className="flex justify-center gap-2 pt-1">
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
             {(["a", "b", "c"] as const).map((sample) => (
               <Button
                 key={sample}
@@ -115,7 +115,7 @@ export default function Home() {
               <Label htmlFor="title">Case title</Label>
               <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Hospitalization claim — Oct 2026" />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="insurer">Insurer</Label>
                 <Input id="insurer" value={insurer} onChange={(e) => setInsurer(e.target.value)} placeholder="e.g. Star Health" />
@@ -135,6 +135,7 @@ export default function Home() {
               <p className="text-xs text-muted-foreground">or paste the text instead</p>
               <Textarea
                 rows={5}
+                aria-label="Rejection letter text"
                 placeholder="Paste the rejection letter text"
                 value={rejectionText}
                 onChange={(e) => setRejectionText(e.target.value)}
@@ -142,7 +143,7 @@ export default function Home() {
               />
             </div>
 
-            {err && <p className="text-sm text-destructive">{err}</p>}
+            {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
 
             <Button className="w-full" onClick={createCase} disabled={submitting}>
               {submitting ? "Creating case…" : "Start assessment"}

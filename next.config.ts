@@ -1,8 +1,24 @@
 import type { NextConfig } from "next";
 
-// Baseline response headers (F-014). No CSP yet: Next injects inline scripts and
-// a nonce-based policy needs middleware, which is a separate piece of work.
+// Next injects inline scripts, so script-src allows them: a nonce-based policy would force every page to render
+// dynamically (see Next's CSP guide). The policy still blocks foreign scripts, framing, plugins and exfiltration
+// by fetch or form post. React needs eval in development only.
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+// Baseline response headers (F-014).
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: csp },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
