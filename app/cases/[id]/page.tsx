@@ -16,6 +16,7 @@ import { Ledger, type Evidence } from "@/components/Ledger";
 import { DraftView } from "@/components/DraftView";
 import { toast } from "sonner";
 import { extractErrorMessage } from "@/lib/apiError";
+import { isSettled } from "@/lib/caseStatus";
 
 type Draft = {
   id: string;
@@ -43,8 +44,6 @@ type CaseData = {
   drafts: Draft[];
   deadlines: DeadlineItem[];
 };
-
-const PAUSE_OR_TERMINAL = new Set(["AWAITING_USER", "AWAITING_APPROVAL", "DONT_APPEAL", "APPROVED", "ERROR"]);
 
 export default function CasePage() {
   const { id } = useParams<{ id: string }>();
@@ -109,8 +108,10 @@ export default function CasePage() {
           break;
         }
         const fresh = await fetchCase();
-        if (PAUSE_OR_TERMINAL.has(fresh.case.state)) break;
+        if (!fresh.case || isSettled(fresh.case)) break;
       }
+    } catch {
+      toast.error("Connection lost. Your case is saved: check your connection, then press Run to continue.");
     } finally {
       runningRef.current = false;
       setRunning(false);
@@ -139,7 +140,7 @@ export default function CasePage() {
       toast.error(extractErrorMessage(await res.json().catch(() => null), "Failed to approve the case."));
       return;
     }
-    toast.success("Complaint approved and sent.");
+    toast.success("Complaint approved. Send it to the insurer: the deadlines below count from today.");
     await fetchCase();
   }, [id, fetchCase]);
 
@@ -210,7 +211,7 @@ export default function CasePage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {!isReplay && (
-            <Button onClick={runLoop} disabled={running || PAUSE_OR_TERMINAL.has(c.state)}>
+            <Button onClick={runLoop} disabled={running || isSettled(c)}>
               {running ? "Running…" : "Run"}
             </Button>
           )}

@@ -1,13 +1,6 @@
 import { generate, MODEL_STRONG, type CachedTextPart } from "../../models";
 import { Assessment, type RejectionFacts } from "../schemas";
-import { ASSESS_CASE_SYSTEM, wrapDocument } from "../prompts";
-
-/** The letter is context, not evidence: it carries no page_id, so the model has
- * nothing to cite, and it is marked non-citable. (Giving it a page_id made the
- * model cite it in the ledger, which failed the schema's policy-page-uuid rule.) */
-export function wrapRejectionLetter(text: string): string {
-  return `<document kind="rejection" citable="false">\n${text}\n</document>`;
-}
+import { ASSESS_CASE_SYSTEM, wrapDocument, wrapRejectionLetter } from "../prompts";
 
 export type CandidatePage = { id: string; page_no: number; text: string };
 

@@ -20,7 +20,7 @@
   --muted-foreground: #64748b;
   --accent: #ecfdf5;
   --accent-foreground: #0f766e; /* 5.0:1 on --accent */
-  --destructive: #dc2626;
+  --destructive: #b91c1c; /* red-700: 5.9:1 on its own 5% tint (red-600 was below 4.5:1) */
   --border: #e2e8f0;
   --input: #e2e8f0;
   --ring: #0d9488;
@@ -51,6 +51,13 @@
   --radius-xl: calc(var(--radius) + 4px);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+}
+
+/* Tailwind v4 borders default to the text colour; use the theme's border colour instead. In the base layer, so border-* utilities still win. */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 
 body {

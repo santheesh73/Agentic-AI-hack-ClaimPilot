@@ -3,7 +3,11 @@ import path from "node:path";
 import { supabaseAdmin } from "../lib/db";
 import { parsePdf } from "../lib/ingest/pdf";
 import { normalize } from "../lib/ingest/normalize";
-import { runStep } from "../lib/agent/machine";
+import { runStep, TransientStepError } from "../lib/agent/machine";
+import { infraErrorOf } from "../lib/agent/transient";
+import { draftMetrics } from "./metrics";
+
+export { infraErrorOf };
 
 type EvalCase = {
   name: string;
@@ -60,13 +64,6 @@ async function createCaseHeadless(evalCase: EvalCase) {
   return caseId;
 }
 
-export function infraErrorOf(message: string | null | undefined): string | undefined {
-  if (!message) return undefined;
-  if (/exceeded your current quota|RESOURCE_EXHAUSTED|rate.?limit|\b429\b/i.test(message)) return "quota";
-  if (/\b(500|502|503|504)\b|overloaded|UNAVAILABLE|high demand|try again later|fetch failed|ECONNRESET|ETIMEDOUT/i.test(message)) return "provider_unavailable";
-  return undefined;
-}
-
 async function runCase(evalCase: EvalCase) {
   const start = Date.now();
   const caseId = await createCaseHeadless(evalCase);
@@ -103,7 +100,7 @@ async function runCase(evalCase: EvalCase) {
   // because their citations failed.
   const { data: drafts } = await db
     .from("drafts")
-    .select("verification")
+    .select("verification, body_md")
     .eq("case_id", caseId)
     .order("version", { ascending: false })
     .limit(1);
@@ -114,6 +111,11 @@ async function runCase(evalCase: EvalCase) {
     ? Math.round((100 * allVerifications.filter((v: { ok: boolean }) => v.ok).length) / allVerifications.length)
     : 0;
   const totalTokens = (events ?? []).reduce((n, e) => n + (e.tokens_in ?? 0) + (e.tokens_out ?? 0), 0);
+
+  // Checked independently of the pipeline's own pass/fail record (audit F-024).
+  const { data: evidence } = await db.from("evidence").select("short_id, quote, page_id, verified").eq("case_id", caseId);
+  const { data: casePages } = await db.from("pages").select("id, text_norm").eq("case_id", caseId);
+  const metrics = drafts?.[0] ? draftMetrics(drafts[0].body_md, evidence ?? [], casePages ?? []) : undefined;
 
   const got = finalCase?.state === "AWAITING_USER" ? "AWAITING_USER" : finalCase?.verdict ?? finalCase?.state;
 
@@ -130,6 +132,7 @@ async function runCase(evalCase: EvalCase) {
     // judgment; recorded separately so they're excluded from accuracy.
     infraError: infraErrorOf(finalCase?.error),
     verifiedPct,
+    ...metrics,
     steps,
     ms: Date.now() - start,
     tokens: totalTokens,
@@ -151,7 +154,7 @@ async function main() {
     try {
       results.push(await runCase(evalCase));
     } catch (err) {
-      results.push({ case: evalCase.name, expected: evalCase.expected, got: `ERROR: ${(err as Error).message}`, finalState: "ERROR", askedException: false, infraError: infraErrorOf((err as Error).message), verifiedPct: 0, steps: 0, ms: 0, tokens: 0 });
+      results.push({ case: evalCase.name, expected: evalCase.expected, got: `ERROR: ${(err as Error).message}`, finalState: "ERROR", askedException: false, infraError: infraErrorOf((err as Error).message) ?? (err instanceof TransientStepError ? "provider_unavailable" : undefined), verifiedPct: 0, steps: 0, ms: 0, tokens: 0 });
     }
   }
 

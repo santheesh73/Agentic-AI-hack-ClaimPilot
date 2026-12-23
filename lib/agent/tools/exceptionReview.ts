@@ -1,6 +1,6 @@
 import { generate, MODEL_STRONG } from "../../models";
 import { ExceptionReview, type RejectionFacts } from "../schemas";
-import { EXCEPTION_REVIEW_SYSTEM } from "../prompts";
+import { EXCEPTION_REVIEW_SYSTEM, neutralizeTags, wrapRejectionLetter } from "../prompts";
 
 /**
  * Asked only after the code has found an exception marker in the clause text
@@ -16,8 +16,8 @@ export async function exceptionReview(
   facts: RejectionFacts
 ): Promise<ExceptionReview> {
   const prompt = [
-    ...clauseTexts.map((t) => `<document kind="policy_clause">\n${t}\n</document>`),
-    `<document kind="rejection" citable="false">\n${rejectionText}\n</document>`,
+    ...clauseTexts.map((t) => `<document kind="policy_clause">\n${neutralizeTags(t)}\n</document>`),
+    wrapRejectionLetter(rejectionText),
     `Claim facts:\n${JSON.stringify({ diagnosis: facts.diagnosis, reason_summary: facts.reason_summary, clause_cited: facts.clause_cited }, null, 2)}`,
     `User's answers (question — answer):\n${JSON.stringify(answersWithQuestions, null, 2)}`,
   ].join("\n\n");

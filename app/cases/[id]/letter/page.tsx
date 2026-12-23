@@ -44,11 +44,11 @@ export default function LetterPage() {
   }, [id]);
 
   return (
-    <div className="flex flex-col flex-1 bg-muted/30">
+    <main className="flex flex-col flex-1 bg-muted/30">
       <div className="print:hidden flex justify-end gap-2 p-4">
         <Button onClick={() => window.print()}>Print / Save as PDF</Button>
       </div>
-      <div className="mx-auto bg-white shadow-sm my-4 p-[2cm] w-[21cm] min-h-[29.7cm] print:shadow-none print:m-0 print:w-auto print:min-h-0 prose">
+      <div className="mx-auto bg-white shadow-sm my-4 p-6 sm:p-[2cm] w-full max-w-[21cm] min-h-[29.7cm] print:shadow-none print:m-0 print:w-auto print:min-h-0 print:p-0 print:max-w-none prose">
         {bodyMd ? (
           <ReactMarkdown>{bodyMd}</ReactMarkdown>
         ) : (
@@ -65,6 +65,6 @@ export default function LetterPage() {
           @page { size: A4; margin: 2cm; }
         }
       `}</style>
-    </div>
+    </main>
   );
 }

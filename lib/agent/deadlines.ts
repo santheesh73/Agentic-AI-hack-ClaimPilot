@@ -2,13 +2,17 @@ export type Deadline = { label: string; date: string; rule_id: string; source_ur
 
 export type Route = { step: "insurer_gro"; addressee: string };
 
-const SOURCES: Record<string, string> = {
-  GRO_14D: "https://telanganatoday.com/policyholders-can-approach-irdai-for-unresolved-insurance-complaints",
-  BIMA_BHAROSA: "https://telanganatoday.com/policyholders-can-approach-irdai-for-unresolved-insurance-complaints",
-  OMB_ELIGIBLE: "https://cioins.co.in/Faqs",
-  OMB_1YEAR: "https://cioins.co.in/Faqs",
-  OMB_CAP: "https://blog.ipleaders.in/insurance-ombudsman-complaint-procedure-and-awards/",
-};
+/**
+ * The escalation rules this module computes with. The `regulations` table holds the same rules for display and audit;
+ * tests/regulations.test.ts fails if the migrations and this list disagree.
+ */
+export const REGULATIONS = {
+  GRO_14D: { days: 14, months: null, source_url: "https://telanganatoday.com/policyholders-can-approach-irdai-for-unresolved-insurance-complaints" },
+  BIMA_BHAROSA: { days: null, months: null, source_url: "https://telanganatoday.com/policyholders-can-approach-irdai-for-unresolved-insurance-complaints" },
+  OMB_ELIGIBLE: { days: null, months: 1, source_url: "https://cioins.co.in/Faqs" },
+  OMB_1YEAR: { days: null, months: 12, source_url: "https://cioins.co.in/Faqs" },
+  OMB_CAP: { days: null, months: null, source_url: "https://blog.ipleaders.in/insurance-ombudsman-complaint-procedure-and-awards/" },
+} as const;
 
 const OMBUDSMAN_CAP_INR = 5_000_000;
 
@@ -69,9 +73,9 @@ export function chooseRoute(insurer: string | null): Route {
  * must be presented as conditional (it is the LATEST possible date).
  */
 export function ombudsmanLastDate(sentOn: string, repliedOn?: string | null): string {
-  const noReplyDeadline = addCalendarMonths(parseISO(sentOn), 1 + 12);
+  const noReplyDeadline = addCalendarMonths(parseISO(sentOn), REGULATIONS.OMB_ELIGIBLE.months + REGULATIONS.OMB_1YEAR.months);
   if (!repliedOn) return toISO(noReplyDeadline);
-  const replyDeadline = addCalendarMonths(parseISO(repliedOn), 12);
+  const replyDeadline = addCalendarMonths(parseISO(repliedOn), REGULATIONS.OMB_1YEAR.months);
   return toISO(replyDeadline < noReplyDeadline ? replyDeadline : noReplyDeadline);
 }
 
@@ -85,13 +89,13 @@ export function scheduleFollowups(
   sentOn: string,
   claimAmountInr: number | null,
   repliedOn?: string | null
-): Array<{ due_on: string; action: string; rule_id: string }> {
+): Array<{ due_on: string; action: string; rule_id: keyof typeof REGULATIONS }> {
   const sent = parseISO(sentOn);
 
-  const escalateBimaBharosa = toISO(addDays(sent, 14));
-  const ombudsmanEligible = toISO(addCalendarMonths(sent, 1));
+  const escalateBimaBharosa = toISO(addDays(sent, REGULATIONS.GRO_14D.days));
+  const ombudsmanEligible = toISO(addCalendarMonths(sent, REGULATIONS.OMB_ELIGIBLE.months));
 
-  const followups = [{ due_on: escalateBimaBharosa, action: "ESCALATE_BIMA_BHAROSA", rule_id: "GRO_14D" }];
+  const followups: Array<{ due_on: string; action: string; rule_id: keyof typeof REGULATIONS }> = [{ due_on: escalateBimaBharosa, action: "ESCALATE_BIMA_BHAROSA", rule_id: "GRO_14D" }];
 
   if (!isOmbudsmanEligibleByAmount(claimAmountInr)) {
     followups.push({ due_on: ombudsmanEligible, action: "OMBUDSMAN_INELIGIBLE_CAP", rule_id: "OMB_CAP" });
@@ -125,7 +129,7 @@ export function deadlinesForUi(
     label: labels[f.action] ?? f.action,
     date: f.due_on,
     rule_id: f.rule_id,
-    source_url: SOURCES[f.rule_id] ?? "",
+    source_url: REGULATIONS[f.rule_id].source_url,
   }));
 }
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnedCase } from "@/lib/ownership";
-import { runStep, StepLockedError } from "@/lib/agent/machine";
-import { supabaseAdmin } from "@/lib/db";
+import { runStep, StepLockedError, TransientStepError } from "@/lib/agent/machine";
+import { supabaseAdmin, PUBLIC_EVENT_COLUMNS } from "@/lib/db";
 import { notFoundResponse, errorResponse, assertSameOrigin } from "@/lib/validation";
 import { enforceRequestLimits } from "@/lib/rateLimit";
 
@@ -35,12 +35,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           { status: 409 }
         );
       }
+      if (err instanceof TransientStepError) {
+        return NextResponse.json(
+          {
+            error: { code: "service_busy", message: "The AI service is busy or unreachable. Your case is saved: wait a moment, then press Run to continue." },
+            state: err.state,
+          },
+          { status: 503, headers: { "Retry-After": "30" } }
+        );
+      }
       throw err;
     }
 
     const { data: newEvents } = await db
       .from("agent_events")
-      .select("*")
+      .select(PUBLIC_EVENT_COLUMNS)
       .eq("case_id", id)
       .gt("id", lastIdBefore)
       .order("id", { ascending: true });

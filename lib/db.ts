@@ -39,3 +39,6 @@ export async function getOwnerId(): Promise<string | null> {
 }
 
 export const DOCUMENTS_BUCKET = "documents";
+
+/** The agent_events columns the browser may see. `input` and `output` stay server-side: they hold model output and raw provider errors. */
+export const PUBLIC_EVENT_COLUMNS = "id, step, tool, model, summary, ms, created_at";

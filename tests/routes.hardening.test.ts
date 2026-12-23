@@ -110,9 +110,72 @@ describe("POST /simulate is atomic (F-012)", () => {
   });
 });
 
+describe("POST /simulate failure handling", () => {
+  beforeEach(() => {
+    fakeDb.cases = [{ id: "case-1", owner_id: "owner-1", state: "APPROVED", sim_offset_days: 5, facts: {} }];
+    fakeDb.followups = [{ id: "f1", case_id: "case-1", due_on: "2000-01-01", action: "ESCALATE_BIMA_BHAROSA", status: "pending" }];
+    fakeDb.agent_events = [];
+  });
+  const post = async () => (await import("../app/api/cases/[id]/simulate/route")).POST(json({ days: 15 }), ctx);
+
+  it("a failed draft loses nothing: the follow-up and the clock go back, and a retry succeeds", async () => {
+    const { generate } = await import("../lib/models");
+    vi.mocked(generate).mockRejectedValueOnce(new Error("high demand"));
+    expect((await post()).status).toBe(503);
+    expect(fakeDb.followups[0].status).toBe("pending");
+    expect(fakeDb.cases[0].sim_offset_days).toBe(5);
+    expect((await post()).status).toBe(200);
+    expect(fakeDb.followups[0].status).toBe("fired");
+  });
+
+  it("is refused before approval", async () => {
+    fakeDb.cases[0].state = "DRAFT";
+    expect((await post()).status).toBe(409);
+    expect(fakeDb.cases[0].sim_offset_days).toBe(5);
+  });
+});
+
+describe("GET, DELETE and /step on a case", () => {
+  beforeEach(() => {
+    fakeDb = {
+      cases: [{ id: "case-1", owner_id: "owner-1", state: "EXTRACT", sim_offset_days: 0, answers: {}, facts: null }],
+      documents: [{ id: "d1", case_id: "case-1", kind: "rejection", storage_path: "case-1/x.pdf" }],
+      pages: [{ id: "p1", document_id: "d1", case_id: "case-1", page_no: 1, text: "Your claim is rejected." }],
+      agent_events: [],
+    };
+  });
+
+  it("DELETE removes the owner's case, and not somebody else's", async () => {
+    const { DELETE } = await import("../app/api/cases/[id]/route");
+    const del = () => DELETE(new Request("http://localhost/x", { method: "DELETE" }) as never, ctx);
+    setFakeOwner("owner-2");
+    expect((await del()).status).toBe(404);
+    expect(fakeDb.cases).toHaveLength(1);
+    setFakeOwner("owner-1");
+    expect((await del()).status).toBe(200);
+    expect(fakeDb.cases).toHaveLength(0);
+  });
+
+  it("the browser-visible event columns exclude model input and output (audit F-021)", async () => {
+    const { PUBLIC_EVENT_COLUMNS } = await import("../lib/db");
+    expect(PUBLIC_EVENT_COLUMNS).not.toMatch(/input|output/);
+  });
+
+  it("/step answers 503 with Retry-After on an outage, and keeps the case state", async () => {
+    const { generate } = await import("../lib/models");
+    vi.mocked(generate).mockRejectedValueOnce(Object.assign(new Error("overloaded"), { statusCode: 503 }));
+    const { POST } = await import("../app/api/cases/[id]/step/route");
+    const res = await POST(bare(), ctx);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("30");
+    expect(await res.json()).toMatchObject({ error: { code: "service_busy" }, state: "EXTRACT" });
+    expect(fakeDb.cases[0].state).toBe("EXTRACT");
+  });
+});
+
 describe("POST /documents (F-028, F-029)", () => {
-  const upload = async (state: string, filename: string) => {
-    fakeDb.cases = [{ id: "case-1", owner_id: "owner-1", state }];
+  const upload = async (state: string, filename: string, extra: Record<string, unknown> = {}) => {
+    fakeDb.cases = [{ id: "case-1", owner_id: "owner-1", state, ...extra }];
     fakeDb.documents = [];
     fakeDb.pages = [];
     const fd = new FormData();
@@ -138,7 +201,14 @@ describe("POST /documents (F-028, F-029)", () => {
     expect(fakeDb.documents).toHaveLength(0);
   });
 
-  it("still allows an upload to an ERROR case (e.g. 'Missing a policy document')", async () => {
+  it("an upload to a case that failed at INTAKE (e.g. 'Missing a policy document') reopens it", async () => {
     expect((await upload("ERROR", "p.pdf")).status).toBe(200);
+    expect(fakeDb.cases[0]).toMatchObject({ state: "INTAKE", error: null });
+  });
+
+  it("refuses an upload to a case that failed after its documents were read", async () => {
+    const res = await upload("ERROR", "p.pdf", { facts: { insurer: "X" } });
+    expect(res.status).toBe(409);
+    expect(fakeDb.cases[0].state).toBe("ERROR");
   });
 });

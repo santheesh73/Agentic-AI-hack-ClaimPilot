@@ -97,6 +97,5 @@ export const SampleBody = z.object({
 
 export const PASTED_LETTER_MAX_CHARS = 20_000;
 export const UPLOAD_MAX_BYTES = 15 * 1024 * 1024; // 15 MB
-export const UPLOAD_MAX_PAGES = 200;
 
 export const DocumentKind = z.enum(["policy", "rejection", "discharge", "other"]);
