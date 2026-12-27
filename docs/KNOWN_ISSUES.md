@@ -70,7 +70,7 @@ See `git log` on `hardening` for full detail: the `.update().order().limit()` Po
 **Medium and Low findings:** see `audit/STATUS.md` for every finding. Still open:
 - F-043: the escalation rules have not been checked against official IRDAI/Ombudsman sources.
 - F-017: some Indic conjuncts are dropped by the PDF parser.
-- **Migration `0005_storage_constraints_retention.sql` has not been applied to the live project.** It was tested on a local PostgreSQL 16 only. The app works without it, but the bucket privacy, constraints and retention function do not exist until it runs.
+- Migrations 0005 and 0006 are applied to the live project (26-27 December 2026). Nothing runs `purge_old_event_payloads` automatically, and records from before 0005 still hold full prompts until someone runs it.
 - The last batch of fixes has not been run against a live model. The published eval numbers predate it.
 - `pnpm audit` reports 2 moderate advisories in `minimatch`, used only by the lint tooling.
 

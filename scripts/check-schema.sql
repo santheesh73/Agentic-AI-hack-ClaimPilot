@@ -1,4 +1,4 @@
--- Checks the live database against what supabase/migrations/0001-0005 create.
+-- Checks the live database against what supabase/migrations/0001-0006 create.
 -- Read-only. Run it in the Supabase SQL editor (or any psql session).
 -- Returns one row per problem; an EMPTY result means the live schema matches.
 -- If you add a migration, add what it creates to the lists below.
@@ -85,6 +85,10 @@ where not exists (select 1 from pg_constraint x where x.conname = k.con)
 union all
 select 'bucket missing or public', 'storage.documents', 'private', null
 where not exists (select 1 from storage.buckets b where b.id = 'documents' and not b.public)
+union all
+select 'public role can execute', 'purge_old_event_payloads', 'service_role only', r.rolname::text                   -- 0006
+from pg_roles r join pg_proc p on p.proname = 'purge_old_event_payloads' and p.pronamespace = 'public'::regnamespace
+where r.rolname in ('anon', 'authenticated') and has_function_privilege(r.rolname, p.oid, 'execute')
 union all
 select 'regulations row count', 'regulations', '5', count(*)::text
 from regulations having count(*) <> 5
