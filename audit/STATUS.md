@@ -13,8 +13,8 @@
 | F-017 Indic PDFs | NUL characters fixed. Conjuncts dropped by the PDF parser remain a limitation |
 | F-018 decompression bomb | Fixed for zlib streams, which are capped before parsing. Other encodings are bounded only by the page, character and time limits |
 | F-019 answer limits | Fixed |
-| F-020 storage bucket | Fixed in migration 0005 (private bucket). **Must be applied to the database** |
-| F-021 stored prompts | Fixed: only a hash and size are stored, and model input/output is no longer sent to the browser. Migration 0005 adds a function that clears old records; nothing runs it automatically |
+| F-020 storage bucket | Fixed in migration 0005 (private bucket). Applied to the live project |
+| F-021 stored prompts | Fixed: only a hash and size are stored, and model input/output is no longer sent to the browser. Migration 0005 adds a function that clears old records and 0006 restricts it to the server; nothing runs it automatically |
 | F-022, F-023 accessibility, mobile layout | Fixed. axe reports no violations and there is no sideways scroll at 375 px on the landing, case and letter pages |
 | F-024 eval blind spots | New runs also record uncited policy sentences and inexact quotes. The published runs predate this |
 | F-025, F-033 test gaps, coverage | Fixed: CI fails if coverage drops below the thresholds in `vitest.config.ts` |
@@ -23,7 +23,7 @@
 | F-032 rubric schema | Fixed: each check exactly once. C6 is informational and doesn't affect the verdict |
 | F-034 hygiene | Fixed: `machine.ts` split into `lib/agent/states/`, unused code and dependencies removed |
 | F-035 startup env check | Fixed |
-| F-036 regulations table, constraints | Fixed in migration 0005, plus a test that the SQL and the code agree. **Must be applied to the database** |
+| F-036 regulations table, constraints | Fixed in migration 0005, plus a test that the SQL and the code agree. Applied to the live project |
 | F-037, F-038, F-039 | Fixed, except the author's own section in `docs/AI_DISCLOSURE.md` |
 | F-043 escalation rules vs official sources | **Open.** Needs a person to check IRDAI and Ombudsman sources |
 | F-040, F-041, F-042, F-044, F-045 | Informational, no action needed |
